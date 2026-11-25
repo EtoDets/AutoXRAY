@@ -1,4 +1,6 @@
-# Создаём скрипт обновления
+GRN='\033[1;32m'
+NC='\033[0m'
+
 cat > /usr/local/share/xray/update-geodata.sh <<'SCRIPT'
 #!/bin/bash
 GEODATA_DIR="/usr/local/share/xray"
@@ -12,7 +14,6 @@ curl -fsSL "$BASE_URL/geoip.dat" -o "$GEODATA_DIR/geoip.dat.tmp" && \
 curl -fsSL "$BASE_URL/geosite.dat" -o "$GEODATA_DIR/geosite.dat.tmp" && \
   mv "$GEODATA_DIR/geosite.dat.tmp" "$GEODATA_DIR/geosite.dat"
 
-# RoscomVPN GeoIP - Geosite
 curl -fsSL "$ROSCOMVPN_geoip/geoip.dat" -o "$GEODATA_DIR/geoip.dat.tmp1" && \
   mv "$GEODATA_DIR/geoip.dat.tmp1" "$GEODATA_DIR/geoip_roscomvpn.dat"
 
@@ -53,9 +54,9 @@ systemctl enable --now xray-geodata.timer
 echo -e "${GRN}Запуск обновления geodata ${NC}"
 /usr/local/share/xray/update-geodata.sh
 
-echo -e "${GRN}Перезапуск Xray ${NC}"
-systemctl restart xray.service
+# echo -e "${GRN}Перезапуск Xray ${NC}"
+# systemctl restart xray.service
 
-ln -sfn /usr/local/share/xray ~/x-geodata
+ln -sfn /usr/local/share/xray ~/_xray-geodata
 
 echo -e "${GRN}✅ Автообновление geodata настроено (ежедневно в 3:00)${NC}"
