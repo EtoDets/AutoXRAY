@@ -39,6 +39,6 @@ bash -c "$(curl -sL https://raw.githubusercontent.com/EtoDets/Auto-XRAY_Telemt/m
 ---
 
 ## [Geosite-oisd](./geosite-oisd/README.md)
-## [DNScrypt-oisd](./dnscrypt-oisd/README.md)
+## [DNSCrypt-proxy](./dnscrypt-proxy/README.md)
 
 ### Автор - https://github.com/xVRVx/autoXRAY
