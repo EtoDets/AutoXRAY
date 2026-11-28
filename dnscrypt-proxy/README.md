@@ -1,4 +1,4 @@
-# autoXRAY DNScrypt-oisd
+# DNSCrypt Proxy
 
 `dnscrypt_global.sh` устанавливает `dnscrypt-proxy` и настраивает локальный DNS с блокировкой доменов по спискам oisd и 1Hosts Lite. Требуются root, Linux с systemd и пакетным менеджером apt.
 
@@ -7,7 +7,7 @@
 ### Реклама и NSFW — по умолчанию
 
 ```bash
-bash <(curl -fsSL https://github.com/EtoDets/Auto-XRAY_Telemt/raw/main/dnscrypt-oisd/dnscrypt_global.sh)
+bash <(curl -fsSL https://github.com/EtoDets/AutoXRAY/raw/main/dnscrypt-proxy/dnscrypt_global.sh)
 ```
 
 ### Другие режимы
@@ -18,10 +18,10 @@ bash <(curl -fsSL https://github.com/EtoDets/Auto-XRAY_Telemt/raw/main/dnscrypt-
 - `-uninstall` — восстановить сохранённый DNS и удалить управляемые файлы.
 
 ```bash
-bash <(curl -fsSL https://github.com/EtoDets/Auto-XRAY_Telemt/raw/main/dnscrypt-oisd/dnscrypt_global.sh) -ads-only
-bash <(curl -fsSL https://github.com/EtoDets/Auto-XRAY_Telemt/raw/main/dnscrypt-oisd/dnscrypt_global.sh) -nsfw-only
-bash <(curl -fsSL https://github.com/EtoDets/Auto-XRAY_Telemt/raw/main/dnscrypt-oisd/dnscrypt_global.sh) -default
-bash <(curl -fsSL https://github.com/EtoDets/Auto-XRAY_Telemt/raw/main/dnscrypt-oisd/dnscrypt_global.sh) -uninstall
+bash <(curl -fsSL https://github.com/EtoDets/AutoXRAY/raw/main/dnscrypt-proxy/dnscrypt_global.sh) -ads-only
+bash <(curl -fsSL https://github.com/EtoDets/AutoXRAY/raw/main/dnscrypt-proxy/dnscrypt_global.sh) -nsfw-only
+bash <(curl -fsSL https://github.com/EtoDets/AutoXRAY/raw/main/dnscrypt-proxy/dnscrypt_global.sh) -default
+bash <(curl -fsSL https://github.com/EtoDets/AutoXRAY/raw/main/dnscrypt-proxy/dnscrypt_global.sh) -uninstall
 ```
 
 ## Списки и обновление

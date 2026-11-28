@@ -491,5 +491,5 @@ ${YEL}Config:${NC}                  ${GRN}$DNSCRYPT_CONF_DIR/dnscrypt-proxy.toml
 ${YEL}Логи:${NC}                    ${GRN}$DNSCRYPT_LOG_DIR/${NC}
 
 ${CYN}Для сброса DNS на дефолт (1.1.1.1/9.9.9.9):${NC}
-  bash <(curl -sL https://github.com/EtoDets/Auto-XRAY_Telemt/raw/main/dnscrypt-oisd/dnscrypt_global.sh) -default
+  bash <(curl -sL https://github.com/EtoDets/AutoXRAY/raw/main/dnscrypt-proxy/dnscrypt_global.sh) -default
 "
