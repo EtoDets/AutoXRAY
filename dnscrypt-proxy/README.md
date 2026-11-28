@@ -1,6 +1,6 @@
 # DNSCrypt Proxy
 
-`dnscrypt_global.sh` устанавливает `dnscrypt-proxy` и настраивает локальный DNS с блокировкой доменов по спискам oisd и 1Hosts Lite. Требуются root, Linux с systemd и пакетным менеджером apt.
+`dnscrypt_global.sh` устанавливает `dnscrypt-proxy` и настраивает локальный DNS с блокировкой доменов по спискам oisd и 1Hosts Lite. Требуется root.
 
 ## Запуск
 
