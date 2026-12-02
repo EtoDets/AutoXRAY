@@ -10,7 +10,7 @@ NC='\033[0m'
 # ============================================================
 # НАСТРОЙКИ
 # ============================================================
-BINARY_URL="https://github.com/EtoDets/Auto-XRAY_Telemt/raw/main/geosite-oisd/domain-list-community"
+BINARY_URL="https://github.com/EtoDets/AutoXRAY/raw/main/geodata/domain-list-community"
 BINARY_PATH="/usr/local/bin/domain-list-community"
 OUTPUT_DIR="/usr/local/share/xray"
 OUTPUT_NAME="oisd.dat"
