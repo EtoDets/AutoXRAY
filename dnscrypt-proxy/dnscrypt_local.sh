@@ -26,9 +26,9 @@
 # Использование:
 #   bash autoXRAY-dnscrypt.sh                  # установка / восстановление
 #   bash autoXRAY-dnscrypt.sh -dot y|n         # без вопроса про DNS-over-TLS (853)
-#   bash autoXRAY-dnscrypt.sh -nsfw n|y        # без вопроса про NSFW-списки блокировки
+#   bash autoXRAY-dnscrypt.sh -nsfw n|y|max    # без вопроса про NSFW-списки блокировки
 #   bash autoXRAY-dnscrypt.sh -blocked-log y|n  # без вопроса про лог заблокированных доменов
-#   bash autoXRAY-dnscrypt.sh -uninstall y     # полное удаление
+#   curl -fsSL https://github.com/EtoDets/AutoXRAY/raw/main/dnscrypt-proxy/dnscrypt_local.sh | bash -s -- -uninstall y  # полное удаление
 #
 # Обновить списки вручную:  /usr/local/bin/dnscrypt-blocklist-update
 # Списки: /opt/dnscrypt-proxy/blocklists.conf (строки "Название|URL")
@@ -43,7 +43,7 @@ die()  { echo -e "${RED}❌ $*${NC}" >&2; exit 1; }
 XRAY_CFG="/usr/local/etc/xray/config.json"
 NGINX_CONF="/etc/nginx/conf.d/default.conf"
 DNSC_DIR="/opt/dnscrypt-proxy"
-DNSC_LINK="/root/dnscrypt-proxy"
+DNSC_LINK="/root/_dnscrypt-proxy"
 DNSC_TOML="$DNSC_DIR/dnscrypt-proxy.toml"
 DNSC_SERVICE="autoxray-dnscrypt"
 DNSC_UNIT="/etc/systemd/system/${DNSC_SERVICE}.service"
@@ -70,7 +70,7 @@ ADS_LISTS=(
     "HaGeZi Pro|https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/pro-onlydomains.txt"
     "OISD Big|https://big.oisd.nl/domainswild"
 )
-# NSFW-списки. Уровни кумулятивны: lite = LITE; y = LITE+STD.
+# NSFW-списки. Уровни кумулятивны: lite = LITE; y = LITE+STD; max = LITE+STD+MAX.
 NSFW_LITE=(
     "HaGeZi NSFW|https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/nsfw-onlydomains.txt"
     "OISD NSFW|https://nsfw.oisd.nl/domainswild"
@@ -78,6 +78,8 @@ NSFW_LITE=(
 )
 NSFW_STD=(
     "Sinfonietta Porn|https://raw.githubusercontent.com/Sinfonietta/hostfiles/master/pornography-hosts"
+)
+NSFW_MAX=(
     "Anti-Porn HOSTS|https://raw.githubusercontent.com/4skinSkywalker/Anti-Porn-HOSTS-File/master/HOSTS.txt"
 )
 
@@ -94,7 +96,7 @@ while [[ $# -gt 0 ]]; do
         -dot)         dot_arg="${2:-}";           shift 2;;
         -nsfw)        nsfw_arg="${2:-}";          shift 2;;
         -blocked-log) blocked_log_arg="${2:-}";  shift 2;;
-        *) die "Неизвестный аргумент: $1 (есть: -dot y|n, -nsfw n|y, -blocked-log y|n, -uninstall y)";;
+        *) die "Неизвестный аргумент: $1 (есть: -dot y|n, -nsfw n|y|max, -blocked-log y|n, -uninstall y)";;
     esac
 done
 
@@ -267,18 +269,21 @@ if [[ -f "$LISTS_CONF" ]]; then
     nsfw_default="n"
     grep -qF "${NSFW_LITE[0]}" "$LISTS_CONF" && nsfw_default="lite"
     grep -qF "${NSFW_STD[0]}" "$LISTS_CONF" && nsfw_default="y"
+    grep -qF "${NSFW_MAX[0]}" "$LISTS_CONF" && nsfw_default="max"
 fi
 if [[ -z "$nsfw_arg" ]]; then
     echo -e "\n${YEL}Списки блокировки NSFW (порно/18+) на уровне DNS. Действуют и на пользователей Xray:${NC}"
     echo "  n   — не добавлять"
-    echo "  y   — стандарт: 5 списков"
-    read -r -p "$(echo -e "${YEL}Выбор (n/y, по умолчанию $nsfw_default): ${NC}")" nsfw_arg || true
+    echo "  y   — стандарт: 4 списка"
+    echo "  max — максимум: 5 списков"
+    read -r -p "$(echo -e "${YEL}Выбор (n/y/max, по умолчанию $nsfw_default): ${NC}")" nsfw_arg || true
     nsfw_arg="${nsfw_arg:-$nsfw_default}"
 fi
 case "${nsfw_arg,,}" in
-    y|yes|std|max) NSFW_LEVEL=std;;
-    lite)         NSFW_LEVEL=lite;;
-    *)            NSFW_LEVEL=none;;
+    y|yes|std) NSFW_LEVEL=std;;
+    max)       NSFW_LEVEL=max;;
+    lite)      NSFW_LEVEL=lite;;
+    *)         NSFW_LEVEL=none;;
 esac
 mem_mb=$(awk '/^MemTotal:/{print int($2/1024)}' /proc/meminfo)
 if [[ "$NSFW_LEVEL" == std && "$mem_mb" -lt 700 ]]; then
@@ -403,6 +408,7 @@ fi
     if [[ "$NSFW_LEVEL" != none ]]; then
         printf '%s\n' "${NSFW_LITE[@]}"
         [[ "$NSFW_LEVEL" == lite ]] || printf '%s\n' "${NSFW_STD[@]}"
+        [[ "$NSFW_LEVEL" != max ]] || printf '%s\n' "${NSFW_MAX[@]}"
     fi
 } > "$LISTS_CONF"
 ok "Списки блокировки: $(wc -l < "$LISTS_CONF") (NSFW: $NSFW_LEVEL)"
@@ -451,6 +457,13 @@ if (( n < 1000 )); then
     echo "Слишком мало правил ($n) — оставляю прежний blocked-names.txt" >&2
     rm -f "$tmp.s"; [[ -f "$OUT" ]] || : > "$OUT"
     exit 1
+fi
+
+if [[ -s "$DIR/unblocked-names.txt" ]]; then
+    awk 'NR == FNR { excluded[tolower($0)] = 1; next } !excluded[tolower($0)]' \
+        "$DIR/unblocked-names.txt" "$tmp.s" > "$tmp" || exit 1
+    mv "$tmp" "$tmp.s" || exit 1
+    n=$(wc -l < "$tmp.s")
 fi
 
 if [[ -f "$OUT" ]] && cmp -s "$tmp.s" "$OUT"; then
@@ -596,5 +609,5 @@ Xray теперь резолвит через dnscrypt-proxy (127.0.0.1:$dnsc_po
 остались запасными. Бэкап конфига Xray: $XRAY_CFG.bak-dnscrypt
 
 После повторного запуска autoXRAY2.sh запустите этот скрипт ещё раз.
-Удаление: bash $0 -uninstall y
+Удаление: curl -fsSL https://github.com/EtoDets/AutoXRAY/raw/main/dnscrypt-proxy/dnscrypt_local.sh | bash -s -- -uninstall y
 "
