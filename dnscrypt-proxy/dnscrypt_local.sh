@@ -70,14 +70,9 @@ ADS_LISTS=(
     "HaGeZi Pro|https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/pro-onlydomains.txt"
     "OISD Big|https://big.oisd.nl/domainswild"
 )
-# NSFW-списки. Уровни кумулятивны: lite = LITE; y = LITE+STD; max = LITE+STD+MAX.
-NSFW_LITE=(
-    "HaGeZi NSFW|https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/nsfw-onlydomains.txt"
+# NSFW-списки
+NSFW=(
     "OISD NSFW|https://nsfw.oisd.nl/domainswild"
-    "StevenBlack Porn|https://raw.githubusercontent.com/StevenBlack/hosts/master/alternates/porn-only/hosts"
-)
-NSFW_STD=(
-    "Sinfonietta Porn|https://raw.githubusercontent.com/Sinfonietta/hostfiles/master/pornography-hosts"
 )
 NSFW_MAX=(
     "Anti-Porn HOSTS|https://raw.githubusercontent.com/4skinSkywalker/Anti-Porn-HOSTS-File/master/HOSTS.txt"
@@ -267,28 +262,22 @@ fi
 nsfw_default="y"
 if [[ -f "$LISTS_CONF" ]]; then
     nsfw_default="n"
-    grep -qF "${NSFW_LITE[0]}" "$LISTS_CONF" && nsfw_default="lite"
-    grep -qF "${NSFW_STD[0]}" "$LISTS_CONF" && nsfw_default="y"
+    grep -qF "${NSFW[0]}" "$LISTS_CONF" && nsfw_default="y"
     grep -qF "${NSFW_MAX[0]}" "$LISTS_CONF" && nsfw_default="max"
 fi
 if [[ -z "$nsfw_arg" ]]; then
     echo -e "\n${YEL}Списки блокировки NSFW (порно/18+) на уровне DNS. Действуют и на пользователей Xray:${NC}"
     echo "  n   — не добавлять"
-    echo "  y   — стандарт: 4 списка"
-    echo "  max — максимум: 5 списков"
+    echo "  y   — OISD NSFW"
+    echo "  max — OISD NSFW + Anti-Porn HOSTS (ломает некоторые плееры)"
     read -r -p "$(echo -e "${YEL}Выбор (n/y/max, по умолчанию $nsfw_default): ${NC}")" nsfw_arg || true
     nsfw_arg="${nsfw_arg:-$nsfw_default}"
 fi
 case "${nsfw_arg,,}" in
-    y|yes|std) NSFW_LEVEL=std;;
-    max)       NSFW_LEVEL=max;;
-    lite)      NSFW_LEVEL=lite;;
-    *)         NSFW_LEVEL=none;;
+    y|yes|std|lite) NSFW_LEVEL=nsfw;;
+    max)            NSFW_LEVEL=max;;
+    *)              NSFW_LEVEL=none;;
 esac
-mem_mb=$(awk '/^MemTotal:/{print int($2/1024)}' /proc/meminfo)
-if [[ "$NSFW_LEVEL" == std && "$mem_mb" -lt 700 ]]; then
-    warn "ОЗУ ${mem_mb} МБ — ставлю облегчённый набор (HaGeZi + StevenBlack)"; NSFW_LEVEL=lite
-fi
 
 # ── вспомогательное ──────────────────────────────────────────────────────────
 free_port() {
@@ -406,8 +395,7 @@ fi
 {
     printf '%s\n' "${ADS_LISTS[@]}"
     if [[ "$NSFW_LEVEL" != none ]]; then
-        printf '%s\n' "${NSFW_LITE[@]}"
-        [[ "$NSFW_LEVEL" == lite ]] || printf '%s\n' "${NSFW_STD[@]}"
+        printf '%s\n' "${NSFW[@]}"
         [[ "$NSFW_LEVEL" != max ]] || printf '%s\n' "${NSFW_MAX[@]}"
     fi
 } > "$LISTS_CONF"
