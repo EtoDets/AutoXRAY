@@ -8,7 +8,7 @@ YEL='\033[1;33m'
 CYAN='\033[1;36m'
 NC='\033[0m' # No Color
 
-echo -e "${GRN}Версия: 165-Bridge-test (без vlessRoute) ${NC}"
+echo -e "${GRN}Версия: 1.5.0 (на базе оригинала 168-Bridge)${NC}"
 sleep 1
 
 [[ $EUID -eq 0 ]] || { echo -e "${RED}❌ Скрипту нужны root права!${NC}"; exit 1; }
@@ -33,18 +33,69 @@ if [ ${#VLESS_URLS[@]} -eq 0 ]; then
     exit 1
 fi
 
+WEB_PATH="/var/www/$DOMAIN"
+NGINX_CONF="/etc/nginx/conf.d/default.conf"
+UPDATE_MODE=false
+OLD_SUBPAGE=""
+OLD_SUB=""
+
+# Поиск прошлой установки: пути страницы конфигов (20 симв.) и подписки (24 симв.) берём из nginx-конфига
+if [ -f "$NGINX_CONF" ]; then
+    OLD_SUBPAGE=$(grep -oE 'location = /[A-Za-z0-9]{20}\.html' "$NGINX_CONF" | head -n 1 | sed -E 's#^location = /([A-Za-z0-9]{20})\.html$#\1#')
+    OLD_SUB=$(grep -oE 'location = /[A-Za-z0-9]{24} \{' "$NGINX_CONF" | head -n 1 | sed -E 's#^location = /([A-Za-z0-9]{24}) \{$#\1#')
+fi
+
+# Запасной вариант: ищем файлы с такими именами в каталоге сайта
+if [ -z "$OLD_SUBPAGE" ] && [ -d "$WEB_PATH" ]; then
+    for f in "$WEB_PATH"/*.html; do
+        b=$(basename "$f" .html)
+        if [[ "$b" =~ ^[A-Za-z0-9]{20}$ ]]; then OLD_SUBPAGE="$b"; break; fi
+    done
+fi
+if [ -z "$OLD_SUB" ] && [ -d "$WEB_PATH" ]; then
+    for f in "$WEB_PATH"/*; do
+        [ -f "$f" ] || continue
+        b=$(basename "$f")
+        if [[ "$b" =~ ^[A-Za-z0-9]{24}$ ]]; then OLD_SUB="$b"; break; fi
+    done
+fi
+
+if [ -n "$OLD_SUBPAGE" ]; then
+    echo -e "\n${YEL}Найдена прошлая установка (страница конфигов: $OLD_SUBPAGE.html).${NC}"
+    echo "1) Обновить (сохранить ссылки на подписку и страницу, пересоздать ключи и конфиги) [по умолчанию]"
+    echo "2) Переустановить (новые ссылки и новые ключи)"
+    read -p "Желаете обновить или переустановить? [1/2] (по умолчанию 1 - обновить): " install_choice
+    case "$install_choice" in
+        2|[Rr]|[Rr]einstall|[Пп]ереустановить)
+            echo -e "${YEL}Выбрана переустановка.${NC}"
+            ;;
+        *)
+            UPDATE_MODE=true
+            echo -e "${GRN}Выбрано обновление: пути подписки и страницы сохранены.${NC}"
+            echo -e "${YEL}⚠️ Ключи и путь XHTTP будут пересозданы. Клиентам нужно обновить подписку (ключи и путь XHTTP новые).${NC}"
+            ;;
+    esac
+fi
+
 urldecode() {
     printf '%b' "${1//%/\\x}"
 }
 
 COUNT=${#VLESS_URLS[@]}
-echo -e "${GRN}Обнаружено ${CYAN}$COUNT vless ${GRN}ссылок для моста!${NC}"
+echo -e "${GRN}Обнаружено $COUNT vless ссылок для моста!${NC}"
 
 declare -a NODE_UUID NODE_ADDR NODE_PORT NODE_NAME NODE_TYPE NODE_SEC NODE_FP NODE_SNI NODE_MODE NODE_PATH NODE_EXTRA NODE_ALPN
 declare -a NODE_FLOW NODE_ALPN_JSON
+declare -a BRIDGE_UUID
 
-# Единый UUID моста (один клиент, трафик идёт в балансировщик)
-BASE_BRIDGE_UUID=$(openssl rand -hex 16 | sed 's/\(........\)\(....\)\(....\)\(....\)\(............\)/\1-\2-\3-\4-\5/')
+# Базовый UUID: 3-я группа байт зарезервирована под vlessRoute (0000)
+SERVER_UUID=$(openssl rand -hex 16 | sed 's/\(........\)\(....\)\(....\)\(....\)\(............\)/\1-\2-\3-\4-\5/')
+g1="${SERVER_UUID:0:8}"
+g2="${SERVER_UUID:9:4}"
+g4="${SERVER_UUID:19:4}"
+g5="${SERVER_UUID:24:12}"
+
+BASE_BRIDGE_UUID="${g1}-${g2}-0000-${g4}-${g5}"
 
 for (( i=0; i<COUNT; i++ )); do
     url="${VLESS_URLS[$i]}"
@@ -106,6 +157,10 @@ for (( i=0; i<COUNT; i++ )); do
     else
         NODE_ALPN_JSON[$i]='[ "h2", "http/1.1" ]'
     fi
+
+    ROUTE_ID=$((i + 1))
+    HEX_ROUTE_ID=$(printf "%04x" $ROUTE_ID)
+    BRIDGE_UUID[$i]="${g1}-${g2}-${HEX_ROUTE_ID}-${g4}-${g5}"
 done
 
 SERVER_PORT=443
@@ -193,10 +248,11 @@ EOF
 sysctl --system >/dev/null 2>&1
 echo -e "${GRN}✅ BBR, TCP-буферы, лимиты (NOFILE=1048576) и Journald (RAM 20M) настроены${NC}"
 
+# === УСТАНОВКА NGINX ===
 KEYRING_PKG=$([ "$ID" = "ubuntu" ] && echo "ubuntu-keyring" || echo "debian-archive-keyring")
 
 echo -e "${YEL}Подготовка официального репозитория Nginx для $ID ($VERSION_CODENAME)...${NC}"
-apt-get update >/dev/null 2>&1 && apt-get install -y curl gnupg2 ca-certificates lsb-release $KEYRING_PKG jq dnsutils openssl wget tar socat cron gettext-base >/dev/null 2>&1
+apt-get update && apt-get install -y curl gnupg2 ca-certificates lsb-release $KEYRING_PKG jq dnsutils openssl wget tar socat cron gettext-base
 
 if ! curl -fsSL https://nginx.org/keys/nginx_signing.key | gpg --dearmor --yes \
     | tee /usr/share/keyrings/nginx-archive-keyring.gpg >/dev/null; then
@@ -210,8 +266,8 @@ echo "deb [signed-by=/usr/share/keyrings/nginx-archive-keyring.gpg] https://ngin
 echo -e "Package: *\nPin: origin nginx.org\nPin: release o=nginx\nPin-Priority: 900\n" \
     | tee /etc/apt/preferences.d/99nginx >/dev/null
 
-apt-get update >/dev/null 2>&1
-apt-get install -y nginx >/dev/null 2>&1 || { echo -e "${RED}❌ Ошибка установки Nginx!${NC}"; exit 1; }
+apt-get update
+apt-get install -y nginx || { echo -e "${RED}❌ Ошибка установки Nginx!${NC}"; exit 1; }
 
 # Тюнинг воркеров в /etc/nginx/nginx.conf
 sed -i 's/worker_connections.*/worker_connections 16384;/' /etc/nginx/nginx.conf
@@ -230,8 +286,8 @@ ExecStartPre=-/bin/rm -f /dev/shm/nginx.sock
 EOF
 systemctl daemon-reload
 
-systemctl enable --now nginx >/dev/null 2>&1
-systemctl enable --now cron >/dev/null 2>&1
+systemctl enable --now nginx
+systemctl enable --now cron
 
 LOCAL_IP=$(hostname -I | awk '{print $1}')
 DNS_IP=$(dig +short "$DOMAIN" | grep '^[0-9]' | head -n 1)
@@ -273,26 +329,14 @@ else
     }'
 fi
 
-read -p "$(echo -e "\n${YEL}Устанавливать Cloudflare WARP (y/n, по умолчанию n): ${NC}")" choice_warp
+read -p "$(echo -e "\n${YEL}Устанавливать Cloudflare WARP на этот сервер (для ChatGPT и др.)? (y/n, по умолчанию n): ${NC}")" choice_warp
 choice_warp=${choice_warp:-n}
 if [[ "$choice_warp" =~ ^[Yy]$ ]]; then INSTALL_WARP=true; else INSTALL_WARP=false; fi
 
-echo -e "\n${WHT}┌────────────────────────────────────────┐${NC}"
-echo -e "${WHT}│${NC}   ${YEL}TLS fingerprint для маскировки${NC}       ${WHT}│${NC}"
-echo -e "${WHT}├────────────────────────────────────────┤${NC}"
-printf "${WHT}│${NC}  ${CYAN}[1]${NC} chrome     ${CYAN}[5]${NC} android            ${WHT}│${NC}\n"
-printf "${WHT}│${NC}  ${CYAN}[2]${NC} firefox    ${CYAN}[6]${NC} edge               ${WHT}│${NC}\n"
-printf "${WHT}│${NC}  ${CYAN}[3]${NC} safari     ${CYAN}[7]${NC} 360                ${WHT}│${NC}\n"
-printf "${WHT}│${NC}  ${CYAN}[4]${NC} ios        ${CYAN}[8]${NC} qq                 ${WHT}│${NC}\n"
-echo -e "${WHT}└────────────────────────────────────────┘${NC}"
-echo -e "${GRN}"По умолчанию - ${CYAN}[2]${NC} firefox"${NC}"
-echo -e "\n${YEL}Введите номер [1-8]${NC}"
-read -p "$(echo -e "${CYAN}> ${NC}")" fp_choice
-
-# echo -e "\n${YEL}Выберите TLS fingerprint для маскировки трафика:${NC}"
-# echo "1) chrome    3) safari   5) android   7) 360"
-# echo "2) firefox   4) ios      6) edge      8) qq"
-# read -p "Введите номер [1-8] (по умолчанию 2 - firefox): " fp_choice
+echo -e "\n${YEL}Выберите TLS fingerprint для маскировки трафика:${NC}"
+echo "1) chrome    3) safari   5) android   7) 360"
+echo "2) firefox   4) ios      6) edge      8) qq"
+read -p "Введите номер [1-8] (по умолчанию 2 - firefox): " fp_choice
 
 case $fp_choice in
     1) fpBro="chrome" ;;
@@ -307,7 +351,7 @@ case $fp_choice in
 esac
 
 # Установка Xray
-if ! bash -c "$(curl -fsSL https://raw.githubusercontent.com/XTLS/Xray-install/main/install-release.sh)" @ install --version v26.11.9 >/dev/null 2>&1; then
+if ! bash -c "$(curl -fsSL https://raw.githubusercontent.com/XTLS/Xray-install/main/install-release.sh)" @ install --version v26.11.9; then
     echo -e "${RED}❌ Ошибка установки Xray!${NC}"
     exit 1
 fi
@@ -349,7 +393,6 @@ WARP_OUTBOUND=""
 WARP_RULE=""
 WARP_CLIENT=""
 WARP_USER_RULE=""
-SITE_OUTBOUND="direct"
 if [ "$INSTALL_WARP" = true ]; then
     echo -e "\n${YEL}Установка Cloudflare WARP...${NC}"
     echo -e "1\n1\n40000" | bash <(curl -fsSL https://gitlab.com/fscarmen/warp/-/raw/main/menu.sh) w
@@ -390,7 +433,6 @@ if [ "$INSTALL_WARP" = true ]; then
         \"user\": [ \"warp-user@autoxray\" ],
         \"outboundTag\": \"warp\"
       },"
-        SITE_OUTBOUND="warp"
     else
         echo -e "${RED}⚠️ WARP не поднялся на порту 40000, правила WARP не добавлены.${NC}"
         INSTALL_WARP=false
@@ -398,15 +440,12 @@ if [ "$INSTALL_WARP" = true ]; then
 else
     echo -e "${YEL}Установка WARP пропущена.${NC}"
 fi
-# ==========================================
+# =========================WEB_PATH="/var/www/$DOMAIN"=================
 
 # Создание директории сайта и очистка старых файлов (включая прошлый файл подписки без расширения)
-WEB_PATH="/var/www/$DOMAIN"
 mkdir -p "$WEB_PATH"
 rm -f "$WEB_PATH"/*.html "$WEB_PATH"/*.json 2>/dev/null
 find "$WEB_PATH" -maxdepth 1 -type f -regextype posix-extended -regex '.*/[A-Za-z0-9]{24}' -delete 2>/dev/null
-
-echo -e "${YEL}Генерация страницы маскировки...${NC}"
 bash -c "$(curl -fsSL https://raw.githubusercontent.com/xVRVx/autoXRAY/main/test/gen_page3.sh)" -- "$WEB_PATH"
 
 # Проверка активности IPv6 для корректной работы ACME HTTP-01 на порту 80
@@ -419,24 +458,7 @@ fi
 
 # ================= ACME.SH =================
 CONFIG_PATH="/etc/nginx/conf.d/default.conf"
-mkdir -p /var/www/html
-
-cat <<EOF > "$CONFIG_PATH"
-server {
-	listen 80 default_server;
-	${IPV6_LISTEN_DEFAULT}
-	server_name _;
-	location /.well-known/acme-challenge/ {
-		root /var/www/html;
-		allow all;
-	}
-	location / {
-		return 301 https://\$host\$request_uri;
-	}
-}
-EOF
-nginx -t && systemctl reload nginx
-mkdir -p /var/lib/xray/cert/
+mkdir -p /var/www/html /var/lib/xray/cert/
 
 export HOME=/root
 ACME_BIN="$HOME/.acme.sh/acme.sh"
@@ -467,8 +489,26 @@ if [ -s /var/lib/xray/cert/fullchain.pem ] && { \
     rm -f /var/lib/xray/cert/fullchain.pem /var/lib/xray/cert/privkey.pem
 fi
 
-# Если сертификата или ключа нет — вычищаем старые домены из acme.sh и выпускаем новый
+# Если сертификата или ключа нет — поднимаем ACME HTTP-01 конфиг, вычищаем старые домены из acme.sh и выпускаем новый
 if [ ! -s /var/lib/xray/cert/fullchain.pem ] || [ ! -s /var/lib/xray/cert/privkey.pem ]; then
+    cat <<EOF > "$CONFIG_PATH"
+server {
+	listen 80 default_server;
+	${IPV6_LISTEN_DEFAULT}
+	server_name _;
+
+	location /.well-known/acme-challenge/ {
+		root /var/www/html;
+		allow all;
+	}
+
+	location / {
+		return 301 https://\$host\$request_uri;
+	}
+}
+EOF
+    nginx -t && systemctl reload-or-restart nginx
+
     for old_conf in "$HOME/.acme.sh"/*/*.conf; do
         [ -f "$old_conf" ] || continue
         grep -q "^Le_Domain=" "$old_conf" || continue
@@ -484,13 +524,19 @@ if [ ! -s /var/lib/xray/cert/fullchain.pem ] || [ ! -s /var/lib/xray/cert/privke
     $ACME_BIN --register-account -m mail@$DOMAIN --server zerossl
 
     echo -e "\n${YEL}Выпуск сертификата (сначала ZeroSSL, затем Let's Encrypt)...${NC}"
-    $ACME_BIN --issue -d "$DOMAIN" -w /var/www/html --server zerossl --keylength ec-256 || \
-    $ACME_BIN --issue -d "$DOMAIN" -w /var/www/html --server letsencrypt --keylength ec-256
+    $ACME_BIN --issue -d "$DOMAIN" -w /var/www/html --server zerossl --keylength ec-384
+    acme_rc=$?
+    if [ "$acme_rc" -ne 0 ] && [ "$acme_rc" -ne 2 ]; then
+        $ACME_BIN --issue -d "$DOMAIN" -w /var/www/html --server letsencrypt --keylength ec-384
+        acme_rc=$?
+    fi
 
-    $ACME_BIN --install-cert -d "$DOMAIN" --ecc \
-      --fullchain-file /var/lib/xray/cert/fullchain.pem \
-      --key-file /var/lib/xray/cert/privkey.pem \
-      --reloadcmd "chmod 644 /var/lib/xray/cert/privkey.pem /var/lib/xray/cert/fullchain.pem; systemctl reload nginx; systemctl restart xray"
+    if [ "$acme_rc" -eq 0 ] || [ "$acme_rc" -eq 2 ]; then
+        $ACME_BIN --install-cert -d "$DOMAIN" --ecc \
+          --fullchain-file /var/lib/xray/cert/fullchain.pem \
+          --key-file /var/lib/xray/cert/privkey.pem \
+          --reloadcmd "chmod 644 /var/lib/xray/cert/privkey.pem /var/lib/xray/cert/fullchain.pem; systemctl reload nginx; systemctl restart xray"
+    fi
 fi
 
 # Жесткая проверка: оба файла появились и не пустые?
@@ -510,8 +556,17 @@ P1=(api assets static cdn media content v1 v2)
 P2=(events feed update sync track metrics session chunk delta)
 path_xhttp="${P1[$RANDOM % ${#P1[@]}]}/${P2[$RANDOM % ${#P2[@]}]}-$(openssl rand -hex 3)"
 path_xhttp_enc="${path_xhttp//\//%2F}"
-path_subpage=$(openssl rand -base64 15 | tr -dc 'A-Za-z0-9' | head -c 20)
-path_sub=$(openssl rand -base64 18 | tr -dc 'A-Za-z0-9' | head -c 24)
+# В режиме обновления сохраняем прежние пути страницы и подписки
+if [ "$UPDATE_MODE" = true ] && [ -n "$OLD_SUBPAGE" ]; then
+    path_subpage="$OLD_SUBPAGE"
+else
+    path_subpage=$(openssl rand -base64 15 | tr -dc 'A-Za-z0-9' | head -c 20)
+fi
+if [ "$UPDATE_MODE" = true ] && [ -n "$OLD_SUB" ]; then
+    path_sub="$OLD_SUB"
+else
+    path_sub=$(openssl rand -base64 18 | tr -dc 'A-Za-z0-9' | head -c 24)
+fi
 
 cat <<EOF > "$CONFIG_PATH"
 http2 on;
@@ -660,9 +715,18 @@ build_node_stream_settings() {
     echo "$stream_json"
 }
 
+ROUTING_RULES=""
 OUTBOUNDS=""
 
 for (( i=0; i<COUNT; i++ )); do
+    ROUTE_ID=$((i + 1))
+
+    # Принудительный маршрут для клиентов, выбравших конкретную ноду
+    ROUTING_RULES+="$(cat <<EOF
+      { "vlessRoute": "$ROUTE_ID", "outboundTag": "proxy-$i" },
+EOF
+)"
+
     # Динамическая сборка объекта пользователя с учетом flow из ссылки
     USER_SETTINGS="{ \"id\": \"${NODE_UUID[$i]}\", \"encryption\": \"none\""
     if [ -n "${NODE_FLOW[$i]}" ]; then
@@ -720,24 +784,18 @@ cat << EOF > "$SCRIPT_DIR/config.json"
       {
         "address": "https+local://77.88.8.8/dns-query",
         "domains": [
+          "geosite:category-ru",
+          "geosite:yandex",
+          "geosite:vk",
           "domain:ru",
           "domain:su",
-          "domain:xn--p1ai",
-          "geosite:vk",
-          "geosite:yandex",
-          "geosite:tld-ru",
-          "geosite:category-ru",
-          "geosite:mailru",
-          "geosite:mailru-group",
-          "geosite:category-gov-ru",
-          "geosite:category-ecommerce-ru",
-          "geosite:ru-available-only-inside"
+          "domain:xn--p1ai"
         ],
         "skipFallback": true
       },
-      "https://1.1.1.1/dns-query",
-      "https://9.9.9.9/dns-query",
-      "https://8.8.8.8/dns-query"
+      "https://8.8.4.4/dns-query",
+      "https://8.8.8.8/dns-query",
+      "https://1.1.1.1/dns-query"
     ],
     "queryStrategy": "UseIPv4"
   },
@@ -867,7 +925,7 @@ $OUTBOUNDS
             "tolerance": 0.01
           }
         },
-        "fallbackTag": "direct"
+        "fallbackTag": "block"
       }
     ],
     "rules": [
@@ -889,9 +947,8 @@ $OUTBOUNDS
       },
       {
         "domain": [
-          "geosite:private",
           "geosite:category-ads",
-          "geosite:category-ads-all"
+          "geosite:private"
         ],
         "outboundTag": "block"
       },
@@ -899,23 +956,25 @@ $OUTBOUNDS
       ${WARP_RULE}
       {
         "domain": [
-          "geosite:win-spy",
+          "domain:ifconfig.me",
+          "domain:checkip.amazonaws.com",
+          "domain:ipify.org",
+          "domain:2ip.io",
           "geosite:category-ip-geo-detect"
         ],
         "outboundTag": "block"
       },
       {
         "domain": [
-          "domain:gradle.org",
-          "geosite:google"
-        ],
-        "outboundTag": "${SITE_OUTBOUND}"
-      },
-      {
-        "domain": [
+          "domain:testipv6.net",
           "domain:ru",
           "domain:su",
-          "domain:xn--p1ai"
+          "domain:xn--p1ai",
+          "geosite:apple",
+          "geosite:apple-pki",
+          "geosite:yandex",
+          "geosite:vk",
+          "geosite:category-ru"
         ],
         "outboundTag": "direct"
       },
@@ -925,27 +984,7 @@ $OUTBOUNDS
         ],
         "outboundTag": "direct"
       },
-      {
-        "domain": [
-          "geosite:vk",
-          "geosite:yandex",
-          "geosite:tld-ru",
-          "geosite:mailru",
-          "geosite:mailru-group",
-          "geosite:category-ru",
-          "geosite:category-gov-ru",
-          "geosite:category-bank-ru",
-          "geosite:category-ecommerce-ru",
-          "geosite:ru-available-only-inside"
-        ],
-        "outboundTag": "direct"
-      },
-      {
-        "domain": [
-          "domain:testipv6.net"
-        ],
-        "outboundTag": "direct"
-      },
+$ROUTING_RULES
       {
         "inboundTag": [
           "RUsocks5"
@@ -961,12 +1000,6 @@ $OUTBOUNDS
 }
 EOF
 
-GEODATA_UPDATE_URL="https://raw.githubusercontent.com/EtoDets/AutoXRAY/main/geodata_update.sh"
-if ! bash <(curl -fsSL "$GEODATA_UPDATE_URL"); then
-    echo -e "${RED}❌ Не удалось скачать или выполнить обновление geodata.${NC}"
-    exit 1
-fi
-
 # Проверка конфига перед перезапуском
 if ! xray run -test -c "$SCRIPT_DIR/config.json" >/dev/null 2>&1; then
     echo -e "${RED}❌ Xray не принял сгенерированный конфиг:${NC}"
@@ -976,7 +1009,7 @@ fi
 
 systemctl restart xray
 
-# Флаг 🇷🇺
+# Флаг 🇷🇺 (скрипт ставится только на ру серверы)
 FLAG_ENC="%F0%9F%87%B7%F0%9F%87%BA%20"
 
 subLink="https://$DOMAIN/$path_sub"
@@ -987,17 +1020,22 @@ EXTRA_ENC="%7B%22noGRPCHeader%22%3Atrue%2C%22xPaddingBytes%22%3A%22150-400%22%2C
 declare -a CONFIGS_ARRAY
 ALL_LINKS_TEXT=""
 
-# Мосты RU>EU на едином UUID (балансировка по всем EU-нодам)
-link_xhttp="vless://${BASE_BRIDGE_UUID}@$DOMAIN:443?security=tls&alpn=h2&type=xhttp&mode=stream-up&path=%2F${path_xhttp_enc}&extra=${EXTRA_ENC}&sni=$DOMAIN&fp=$fpBro#${FLAG_ENC}%3E%20%F0%9F%87%AA%F0%9F%87%BA%20%7C%20XHTTP"
-link_raw="vless://${BASE_BRIDGE_UUID}@$DOMAIN:443?security=tls&type=tcp&headerType=&path=&host=&flow=xtls-rprx-vision&sni=$DOMAIN&fp=$fpBro&spx=%2F#${FLAG_ENC}%3E%20%F0%9F%87%AA%F0%9F%87%BA%20%7C%20TCP"
+# Авто-балансировщик (если нод > 1)
+if [ $COUNT -gt 1 ]; then
+    link_auto_xhttp="vless://${BASE_BRIDGE_UUID}@$DOMAIN:443?security=tls&alpn=h2&type=xhttp&mode=stream-up&path=%2F${path_xhttp_enc}&extra=${EXTRA_ENC}&sni=$DOMAIN&fp=$fpBro#${FLAG_ENC}%3E%20%F0%9F%87%AA%F0%9F%87%BA%20%7C%20%D0%90%D0%B2%D1%82%D0%BE%D0%B1%D0%B0%D0%BB%D0%B0%D0%BD%D1%81%D0%B8%D1%80"
+    CONFIGS_ARRAY+=( "🇷🇺 > 🇪🇺 Автобалансир|$link_auto_xhttp" )
+fi
 
-CONFIGS_ARRAY+=( "XHTTP TLS stream-up (RU>EU)|$link_xhttp" )
-CONFIGS_ARRAY+=( "RAW VISION (RU>EU)|$link_raw" )
-
-# Прямые EU конфиги
+# Конкретные ноды
 for (( i=0; i<COUNT; i++ )); do
     REMARK_BASE="${NODE_NAME[$i]}"
     if [ -z "$REMARK_BASE" ]; then REMARK_BASE="Node_$i"; fi
+
+    link_xhttp="vless://${BRIDGE_UUID[$i]}@$DOMAIN:443?security=tls&alpn=h2&type=xhttp&mode=stream-up&path=%2F${path_xhttp_enc}&extra=${EXTRA_ENC}&sni=$DOMAIN&fp=$fpBro#${FLAG_ENC}%5BXHTTP%5D%20%3E%20$REMARK_BASE"
+    link_raw="vless://${BRIDGE_UUID[$i]}@$DOMAIN:443?security=tls&type=tcp&headerType=&path=&host=&flow=xtls-rprx-vision&sni=$DOMAIN&fp=$fpBro&spx=%2F#${FLAG_ENC}%5BTCP%5D%20%3E%20$REMARK_BASE"
+
+    CONFIGS_ARRAY+=( "XHTTP TLS stream-up (RU>EU $REMARK_BASE)|$link_xhttp" )
+    CONFIGS_ARRAY+=( "RAW VISION (RU>EU $REMARK_BASE)|$link_raw" )
     CONFIGS_ARRAY+=( "Direct EU ($REMARK_BASE)|${VLESS_URLS[$i]}" )
 done
 
@@ -1016,27 +1054,6 @@ if [ "$INSTALL_MTP" = true ]; then
 else
     MTProto=""
 fi
-
-# --- Текстовый файл со всеми ссылками в домашней директории ---
-LINKS_FILE="$HOME/_xray-links.txt"
-{
-    echo "# autoXRAY bridge: $DOMAIN ($(date '+%Y-%m-%d %H:%M'))"
-    echo
-    echo "Subscription: $subLink"
-    echo "Web UI:       $configListLink"
-    echo
-    for item in "${CONFIGS_ARRAY[@]}"; do
-        echo "## ${item%%|*}"
-        echo "${item#*|}"
-        echo
-    done
-    if [ "$INSTALL_MTP" = true ] && [ -n "$MTProto" ]; then
-        echo "## Telegram Web Proxy"
-        echo "$MTProto"
-        echo
-    fi
-} > "$LINKS_FILE"
-chmod 600 "$LINKS_FILE"
 
 cat > "$WEB_PATH/$path_subpage.html" <<'EOF'
 <!DOCTYPE html><html lang="ru"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0">
@@ -1140,9 +1157,6 @@ if [ "$INSTALL_MTP" = true ]; then
 fi
 if systemctl is-active --quiet nginx; then echo -e "Nginx: ${GRN}RUNNING${NC}" ; else echo -e "Nginx: ${RED}STOPPED/ERROR${NC}"; fi
 if systemctl is-active --quiet xray; then echo -e "XRAY: ${GRN}RUNNING${NC}"; else echo -e "XRAY: ${RED}STOPPED/ERROR${NC}"; fi
-if [ "$INSTALL_WARP" = true ]; then
-    if ss -lnt 2>/dev/null | grep -q '127.0.0.1:40000'; then echo -e "WARP: ${GRN}RUNNING (127.0.0.1:40000)${NC}"; else echo -e "WARP: ${RED}STOPPED/ERROR (порт 40000 не слушается)${NC}"; fi
-fi
 
 echo -e "\n"
 if [ "$INSTALL_MTP" = true ]; then
@@ -1158,18 +1172,14 @@ ${GRN}$linkWARP${NC}
 "
 fi
 
-printf "\n${WHT}┌─────────────────────────────┐${NC}\n"
-printf "${WHT}│${NC} ${GRN}✅ ${YEL}Сгенерировано мостов: ${GRN}%s${NC}%*s${WHT}│${NC}\n" "$COUNT" "$((3 - ${#COUNT}))" ""
-printf "${WHT}└─────────────────────────────┘${NC}\n"
-
 echo -e "
+${YEL}✅ Сгенерировано мостов: ${GRN}$COUNT${NC}
+
 ${WARP_INFO}${YEL}Ваша ссылка подписки (все конфиги, кроме Telegram): ${NC}
 ${GRN}$subLink${NC}
 
 ${YEL}Ссылка на сохраненные конфиги (Web UI): ${NC}
 ${GRN}$configListLink ${NC}
-
-${GRN}✅ ${YEL}Ссылки сохранены в файл: ${GRN}$LINKS_FILE${NC}
 
 Маршрутизация (блок рекламы, RU напрямую, WARP и т.д.) настроена на стороне сервера-моста.
 
