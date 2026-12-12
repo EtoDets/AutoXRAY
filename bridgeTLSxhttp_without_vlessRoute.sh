@@ -9,7 +9,7 @@ CYAN='\033[1;36m'
 WHT='\033[1;37m'
 NC='\033[0m' # No Color
 
-echo -e "${GRN}Версия: 1.5.0 - без vlessRoute(на базе оригинала 168-Bridge)${NC}"
+echo -e "${GRN}Версия: 1.5.1 - без vlessRoute(на базе оригинала 168-Bridge)${NC}"
 sleep 1
 
 [[ $EUID -eq 0 ]] || { echo -e "${RED}❌ Скрипту нужны root права!${NC}"; exit 1; }
@@ -443,6 +443,19 @@ if [ "$INSTALL_WARP" = true ]; then
 else
     echo -e "${YEL}Установка WARP пропущена.${NC}"
 fi
+
+# Пользователь direct: RAW VISION, выход с IP RU-сервера, мимо балансера
+xray_uuid_direct=$(xray uuid)
+DIRECT_CLIENT=',
+          {
+            "id": "'"$xray_uuid_direct"'",
+            "flow": "xtls-rprx-vision",
+            "email": "direct-user@autoxray"
+          }'
+DIRECT_USER_RULE='{
+        "user": [ "direct-user@autoxray" ],
+        "outboundTag": "direct"
+      },'
 # ==========================================
 
 # Создание директории сайта и очистка старых файлов (включая прошлый файл подписки без расширения)
@@ -813,7 +826,7 @@ cat << EOF > "$SCRIPT_DIR/config.json"
           {
             "id": "${BASE_BRIDGE_UUID}",
             "flow": "xtls-rprx-vision"
-          }${WARP_CLIENT}
+          }${WARP_CLIENT}${DIRECT_CLIENT}
         ],
         "decryption": "none",
         "fallbacks": [
@@ -965,6 +978,7 @@ $OUTBOUNDS
         ],
         "outboundTag": "block"
       },
+      ${DIRECT_USER_RULE}
       {
         "domain": [
           "domain:gradle.org",
@@ -1061,6 +1075,9 @@ for (( i=0; i<COUNT; i++ )); do
     if [ -z "$REMARK_BASE" ]; then REMARK_BASE="Node_$i"; fi
     CONFIGS_ARRAY+=( "Direct EU ($REMARK_BASE)|${VLESS_URLS[$i]}" )
 done
+
+linkDIRECT="vless://${xray_uuid_direct}@$DOMAIN:443?security=tls&type=tcp&headerType=&path=&host=&flow=xtls-rprx-vision&sni=$DOMAIN&fp=$fpBro&spx=%2F#${FLAG_ENC}Direct"
+CONFIGS_ARRAY+=( "RAW VISION DIRECT (выход с RU-сервера)|$linkDIRECT" )
 
 if [ "$INSTALL_WARP" = true ]; then
     linkWARP="vless://${xray_uuid_warp}@$DOMAIN:443?security=tls&type=tcp&headerType=&path=&host=&flow=xtls-rprx-vision&sni=$DOMAIN&fp=$fpBro&spx=%2F#${FLAG_ENC}WARP"
@@ -1219,12 +1236,17 @@ ${GRN}$linkWARP${NC}
 "
 fi
 
+DIRECT_INFO="${YEL}RAW VISION DIRECT (выход с RU-сервера, без EU): ${NC}
+${GRN}$linkDIRECT${NC}
+
+"
+
 printf "\n${WHT}┌─────────────────────────────┐${NC}\n"
 printf "${WHT}│${NC} ${GRN}✅ ${YEL}Сгенерировано мостов: ${GRN}%s${NC}%*s${WHT}│${NC}\n" "$COUNT" "$((3 - ${#COUNT}))" ""
 printf "${WHT}└─────────────────────────────┘${NC}\n"
 
 echo -e "
-${WARP_INFO}${YEL}Ваша ссылка подписки (все конфиги, кроме Telegram): ${NC}
+${WARP_INFO}${DIRECT_INFO}${YEL}Ваша ссылка подписки (все конфиги, кроме Telegram): ${NC}
 ${GRN}$subLink${NC}
 
 ${YEL}Ссылка на сохраненные конфиги (Web UI): ${NC}
