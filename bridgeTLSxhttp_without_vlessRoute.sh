@@ -963,7 +963,7 @@ $OUTBOUNDS
       },
       {
         "domain": [
-          "geosite:private",
+          "geosite:win-spy",
           "geosite:category-ads",
           "geosite:category-ads-all"
         ],
@@ -973,7 +973,12 @@ $OUTBOUNDS
       ${WARP_RULE}
       {
         "domain": [
-          "geosite:win-spy",
+          "domain:testipv6.net"
+        ],
+        "outboundTag": "direct"
+      },
+      {
+        "domain": [
           "geosite:category-ip-geo-detect"
         ],
         "outboundTag": "block"
@@ -981,8 +986,7 @@ $OUTBOUNDS
       ${DIRECT_USER_RULE}
       {
         "domain": [
-          "domain:gradle.org",
-          "geosite:google"
+          "domain:gradle.org"
         ],
         "outboundTag": "${SITE_OUTBOUND}"
       },
@@ -991,17 +995,6 @@ $OUTBOUNDS
           "domain:ru",
           "domain:su",
           "domain:xn--p1ai"
-        ],
-        "outboundTag": "direct"
-      },
-      {
-        "ip": [
-          "geoip:ru"
-        ],
-        "outboundTag": "direct"
-      },
-      {
-        "domain": [
           "geosite:vk",
           "geosite:yandex",
           "geosite:tld-ru",
@@ -1016,8 +1009,8 @@ $OUTBOUNDS
         "outboundTag": "direct"
       },
       {
-        "domain": [
-          "domain:testipv6.net"
+        "ip": [
+          "geoip:ru"
         ],
         "outboundTag": "direct"
       },
