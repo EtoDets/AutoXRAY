@@ -961,7 +961,7 @@ cat << 'EOF' | envsubst > "$SCRIPT_DIR/config.json"
       },
       {
         "domain": [
-          "geosite:private",
+          "geosite:win-spy",
           "geosite:category-ads",
           "geosite:category-ads-all"
         ],
@@ -970,7 +970,6 @@ cat << 'EOF' | envsubst > "$SCRIPT_DIR/config.json"
       ${TOR_RULE}
       {
         "domain": [
-          "geosite:win-spy",
           "geosite:category-ip-geo-detect"
         ],
         "outboundTag": "block"
@@ -986,12 +985,7 @@ cat << 'EOF' | envsubst > "$SCRIPT_DIR/config.json"
         "domain": [
           "domain:ru",
           "domain:su",
-          "domain:xn--p1ai"
-        ],
-        "outboundTag": "block"
-      },
-      {
-        "domain": [
+          "domain:xn--p1ai",
           "geosite:vk",
           "geosite:yandex",
           "geosite:tld-ru",
