@@ -942,6 +942,16 @@ $OUTBOUNDS
           }
         },
         "fallbackTag": "direct"
+      },
+      {
+        "tag": "AI_Balancer",
+        "selector": [
+          "proxy"
+        ],
+        "strategy": {
+          "type": "leastPing"
+        },
+        "fallbackTag": "block"
       }
     ],
     "rules": [
@@ -983,6 +993,17 @@ $OUTBOUNDS
         ],
         "outboundTag": "block"
       },
+      {
+        "domain": [
+          "geosite:xai",
+          "geosite:openai",
+          "geosite:anthropic",
+          "geosite:perplexity",
+          "geosite:category-ai-!cn",
+          "geosite:google-deepmind"
+        ],
+        "balancerTag": "AI_Balancer"
+      },
       ${DIRECT_USER_RULE}
       {
         "domain": [
@@ -994,7 +1015,7 @@ $OUTBOUNDS
         "domain": [
           "domain:ru",
           "domain:su",
-          "domain:xn--p1ai"
+          "domain:xn--p1ai",
           "geosite:vk",
           "geosite:yandex",
           "geosite:tld-ru",
