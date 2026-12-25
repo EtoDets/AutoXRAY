@@ -9,7 +9,7 @@ CYAN='\033[1;36m'
 WHT='\033[1;37m'
 NC='\033[0m' # No Color
 
-echo -e "${GRN}Версия: 1.5.1 - без vlessRoute(на базе оригинала 168-Bridge)${NC}"
+echo -e "${GRN}Версия: 1.5.2 - без vlessRoute(на базе оригинала 168-Bridge)${NC}"
 sleep 1
 
 [[ $EUID -eq 0 ]] || { echo -e "${RED}❌ Скрипту нужны root права!${NC}"; exit 1; }
@@ -42,22 +42,22 @@ OLD_SUB=""
 
 # Поиск прошлой установки: пути страницы конфигов (20 симв.) и подписки (24 симв.) берём из nginx-конфига
 if [ -f "$NGINX_CONF" ]; then
-    OLD_SUBPAGE=$(grep -oE 'location = /[A-Za-z0-9]{20}\.html' "$NGINX_CONF" | head -n 1 | sed -E 's#^location = /([A-Za-z0-9]{20})\.html$#\1#')
-    OLD_SUB=$(grep -oE 'location = /[A-Za-z0-9]{24} \{' "$NGINX_CONF" | head -n 1 | sed -E 's#^location = /([A-Za-z0-9]{24}) \{$#\1#')
+    OLD_SUBPAGE=$(grep -oE 'location = /[A-Za-z0-9]{14,20}\.html' "$NGINX_CONF" | head -n 1 | sed -E 's#^location = /(.*)\.html$#\1#')
+    OLD_SUB=$(grep -oE 'location = /[A-Za-z0-9]{16,24} \{' "$NGINX_CONF" | head -n 1 | sed -E 's#^location = /(.*) \{$#\1#')
 fi
 
 # Запасной вариант: ищем файлы с такими именами в каталоге сайта
 if [ -z "$OLD_SUBPAGE" ] && [ -d "$WEB_PATH" ]; then
     for f in "$WEB_PATH"/*.html; do
         b=$(basename "$f" .html)
-        if [[ "$b" =~ ^[A-Za-z0-9]{20}$ ]]; then OLD_SUBPAGE="$b"; break; fi
+        if [[ "$b" =~ ^[A-Za-z0-9]{14,20}$ ]]; then OLD_SUBPAGE="$b"; break; fi
     done
 fi
 if [ -z "$OLD_SUB" ] && [ -d "$WEB_PATH" ]; then
     for f in "$WEB_PATH"/*; do
         [ -f "$f" ] || continue
         b=$(basename "$f")
-        if [[ "$b" =~ ^[A-Za-z0-9]{24}$ ]]; then OLD_SUB="$b"; break; fi
+        if [[ "$b" =~ ^[A-Za-z0-9]{16,24}$ ]]; then OLD_SUB="$b"; break; fi
     done
 fi
 
@@ -460,8 +460,16 @@ DIRECT_USER_RULE='{
 
 # Создание директории сайта и очистка старых файлов (включая прошлый файл подписки без расширения)
 mkdir -p "$WEB_PATH"
-rm -f "$WEB_PATH"/*.html "$WEB_PATH"/*.json 2>/dev/null
-find "$WEB_PATH" -maxdepth 1 -type f -regextype posix-extended -regex '.*/[A-Za-z0-9]{24}' -delete 2>/dev/null
+[ -n "$OLD_SUB" ] && rm -f "$WEB_PATH/$OLD_SUB"
+for f in "$WEB_PATH"/*; do
+    [ -f "$f" ] || continue
+    b=$(basename "$f")
+    if [[ "$b" =~ ^[A-Za-z0-9]{14,20}\.html$ || "$b" =~ ^[A-Za-z0-9]{16,24}$ || "$b" == *.html || "$b" == *.json ]]; then
+        rm -f "$f"
+    elif [ "$b" != "robots.txt" ]; then
+        echo -e "${YEL}Оставлен файл: $f${NC}"
+    fi
+done
 
 echo -e "${YEL}Генерация страницы маскировки...${NC}"
 bash -c "$(curl -fsSL https://raw.githubusercontent.com/xVRVx/autoXRAY/main/test/gen_page3.sh)" -- "$WEB_PATH"
@@ -775,6 +783,7 @@ cat << EOF > "$SCRIPT_DIR/config.json"
     "dnsLog": false,
     "access": "/var/log/xray/access.log",
     "error": "/var/log/xray/error.log",
+    "maskAddress": "quarter",
     "loglevel": "none"
   },
   "burstObservatory": {
@@ -1242,31 +1251,19 @@ if [ "$INSTALL_MTP" = true ]; then
     echo -e "${CYAN}$MTProto${NC}\n"
 fi
 
-WARP_INFO=""
-if [ "$INSTALL_WARP" = true ]; then
-    WARP_INFO="${YEL}RAW VISION WARP (весь трафик через WARP): ${NC}
-${GRN}$linkWARP${NC}
-
-"
-fi
-
-DIRECT_INFO="${YEL}RAW VISION DIRECT (выход с RU-сервера, без EU): ${NC}
-${GRN}$linkDIRECT${NC}
-
-"
-
 printf "\n${WHT}┌─────────────────────────────┐${NC}\n"
 printf "${WHT}│${NC} ${GRN}✅ ${YEL}Сгенерировано мостов: ${GRN}%s${NC}%*s${WHT}│${NC}\n" "$COUNT" "$((3 - ${#COUNT}))" ""
 printf "${WHT}└─────────────────────────────┘${NC}\n"
 
 echo -e "
-${WARP_INFO}${DIRECT_INFO}${YEL}Ваша ссылка подписки (все конфиги, кроме Telegram): ${NC}
+${YEL}Ваша ссылка подписки: ${NC}
 ${GRN}$subLink${NC}
 
 ${YEL}Ссылка на сохраненные конфиги (Web UI): ${NC}
 ${GRN}$configListLink ${NC}
 
 ${GRN}✅ ${YEL}Ссылки сохранены в файл: ${GRN}$LINKS_FILE${NC}
+${YEL}Посмотреть ссылки: ${GRN}cat $LINKS_FILE${NC}
 
 Маршрутизация (блок рекламы, RU напрямую, WARP и т.д.) настроена на стороне сервера-моста.
 
