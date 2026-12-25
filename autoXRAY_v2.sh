@@ -9,7 +9,7 @@ CYAN='\033[1;36m'
 WHT='\033[1;37m'
 NC='\033[0m' # No Color
 
-echo -e "${GRN}Версия: 2.7.0 (на базе оригинала 168) ${NC}"
+echo -e "${GRN}Версия: 2.7.1 (на базе оригинала 168) ${NC}"
 sleep 1
 
 [[ $EUID -eq 0 ]] || { echo -e "${RED}❌ Скрипту нужны root права!${NC}"; exit 1; }
@@ -34,22 +34,22 @@ OLD_SUB=""
 
 # Поиск прошлой установки: пути страницы конфигов (20 симв.) и подписки (24 симв.) берём из nginx-конфига
 if [ -f "$NGINX_CONF" ]; then
-    OLD_SUBPAGE=$(grep -oE 'location = /[A-Za-z0-9]{20}\.html' "$NGINX_CONF" | head -n 1 | sed -E 's#^location = /([A-Za-z0-9]{20})\.html$#\1#')
-    OLD_SUB=$(grep -oE 'location = /[A-Za-z0-9]{24} \{' "$NGINX_CONF" | head -n 1 | sed -E 's#^location = /([A-Za-z0-9]{24}) \{$#\1#')
+    OLD_SUBPAGE=$(grep -oE 'location = /[A-Za-z0-9]{14,20}\.html' "$NGINX_CONF" | head -n 1 | sed -E 's#^location = /(.*)\.html$#\1#')
+    OLD_SUB=$(grep -oE 'location = /[A-Za-z0-9]{16,24} \{' "$NGINX_CONF" | head -n 1 | sed -E 's#^location = /(.*) \{$#\1#')
 fi
 
 # Запасной вариант: ищем файлы с такими именами в каталоге сайта
 if [ -z "$OLD_SUBPAGE" ] && [ -d "$WEB_PATH" ]; then
     for f in "$WEB_PATH"/*.html; do
         b=$(basename "$f" .html)
-        if [[ "$b" =~ ^[A-Za-z0-9]{20}$ ]]; then OLD_SUBPAGE="$b"; break; fi
+        if [[ "$b" =~ ^[A-Za-z0-9]{14,20}$ ]]; then OLD_SUBPAGE="$b"; break; fi
     done
 fi
 if [ -z "$OLD_SUB" ] && [ -d "$WEB_PATH" ]; then
     for f in "$WEB_PATH"/*; do
         [ -f "$f" ] || continue
         b=$(basename "$f")
-        if [[ "$b" =~ ^[A-Za-z0-9]{24}$ ]]; then OLD_SUB="$b"; break; fi
+        if [[ "$b" =~ ^[A-Za-z0-9]{16,24}$ ]]; then OLD_SUB="$b"; break; fi
     done
 fi
 
@@ -276,8 +276,16 @@ esac
 
 # Создание директории сайта и очистка старых файлов (включая прошлый файл подписки без расширения)
 mkdir -p "$WEB_PATH"
-rm -f "$WEB_PATH"/*.html "$WEB_PATH"/*.json 2>/dev/null
-find "$WEB_PATH" -maxdepth 1 -type f -regextype posix-extended -regex '.*/[A-Za-z0-9]{24}' -delete 2>/dev/null
+[ -n "$OLD_SUB" ] && rm -f "$WEB_PATH/$OLD_SUB"
+for f in "$WEB_PATH"/*; do
+    [ -f "$f" ] || continue
+    b=$(basename "$f")
+    if [[ "$b" =~ ^[A-Za-z0-9]{14,20}\.html$ || "$b" =~ ^[A-Za-z0-9]{16,24}$ || "$b" == *.html || "$b" == *.json ]]; then
+        rm -f "$f"
+    elif [ "$b" != "robots.txt" ]; then
+        echo -e "${YEL}Оставлен файл: $f${NC}"
+    fi
+done
 
 # Генерируем сайт маскировку
 echo -e "${YEL}Генерация страницы маскировки...${NC}"
@@ -718,6 +726,17 @@ SCRIPT_DIR=/usr/local/etc/xray
 
 # Генерируем ключи и переменные
 xray_uuid_vrv=$(xray uuid)
+
+xray_uuid_direct=$(xray uuid)
+DIRECT_CLIENT=',
+          {
+            "id": "'"$xray_uuid_direct"'",
+            "email": "direct-user@autoxray"
+          }'
+DIRECT_USER_RULE='{
+        "user": [ "direct-user@autoxray" ],
+        "outboundTag": "direct"
+      },'
 # Отдельный клиент для VLESS XHTTP TLS, весь трафик которого идёт через WARP
 WARP_CLIENT=""
 WARP_USER_RULE=""
@@ -758,7 +777,7 @@ socksUser=$(openssl rand -base64 16 | tr -dc 'A-Za-z0-9' | head -c 6)
 socksPasw=$(openssl rand -base64 32 | tr -dc 'A-Za-z0-9' | head -c 16)
 
 # Экспортируем переменные для envsubst
-export xray_uuid_vrv xray_uuid_warp xray_shortIds_vrv DOMAIN path_xhttp socksUser socksPasw WARP_OUTBOUND WARP_RULE WARP_CLIENT WARP_USER_RULE TOR_OUTBOUND TOR_RULE TOR_CLIENT TOR_USER_RULE
+export xray_uuid_vrv xray_uuid_warp xray_shortIds_vrv DOMAIN path_xhttp socksUser socksPasw WARP_OUTBOUND WARP_RULE WARP_CLIENT WARP_USER_RULE TOR_OUTBOUND TOR_RULE TOR_CLIENT TOR_USER_RULE DIRECT_CLIENT DIRECT_USER_RULE xray_uuid_direct
 
 # Создаем JSON конфигурацию сервера Xray
 cat << 'EOF' | envsubst > "$SCRIPT_DIR/config.json"
@@ -767,6 +786,7 @@ cat << 'EOF' | envsubst > "$SCRIPT_DIR/config.json"
     "dnsLog": false,
     "access": "/var/log/xray/access.log",
     "error": "/var/log/xray/error.log",
+    "maskAddress": "quarter",
     "loglevel": "none"
   },
   "dns": {
@@ -881,7 +901,7 @@ cat << 'EOF' | envsubst > "$SCRIPT_DIR/config.json"
         "clients": [
           {
             "id": "${xray_uuid_vrv}"
-          }${WARP_CLIENT}
+          }${WARP_CLIENT}${DIRECT_CLIENT}
         ],
         "decryption": "none"
       },
@@ -974,6 +994,7 @@ cat << 'EOF' | envsubst > "$SCRIPT_DIR/config.json"
         ],
         "outboundTag": "block"
       },
+      ${DIRECT_USER_RULE}
       ${TOR_USER_RULE}
       {
         "ip": [
@@ -1054,23 +1075,16 @@ CONFIGS_ARRAY=(
     "VLESS RAW TLS VISION|$linkTLS1"
     "HYSTERIA2|$hy2"
 )
-WARP_INFO=""
+linkTLS2DIRECT="vless://${xray_uuid_direct}@$DOMAIN:443?security=tls&alpn=h2&type=xhttp&mode=stream-up&path=%2F${path_xhttp_enc}&extra=%7B%22noGRPCHeader%22%3Atrue%2C%22xPaddingBytes%22%3A%22150-400%22%2C%22scMaxEachPostBytes%22%3A500000%2C%22scMinPostsIntervalMs%22%3A%225-15%22%2C%22scMaxBufferedPosts%22%3A20%2C%22scStreamUpServerSecs%22%3A%2290-180%22%2C%22xmux%22%3A%7B%22maxConcurrency%22%3A%222-4%22%2C%22cMaxReuseTimes%22%3A%22800-1500%22%2C%22hMaxReusableSecs%22%3A%22900-1200%22%7D%7D&sni=$DOMAIN&fp=$fpBro#${FLAG_ENC}Vless-Direct"
+CONFIGS_ARRAY+=( "VLESS XHTTP TLS stream-up DIRECT (выход с этого сервера, без блоков RU/Tor/WARP)|$linkTLS2DIRECT" )
+
 if [ "$INSTALL_WARP" = true ]; then
     linkTLS2WARP="vless://${xray_uuid_warp}@$DOMAIN:443?security=tls&alpn=h2&type=xhttp&mode=stream-up&path=%2F${path_xhttp_enc}&extra=%7B%22noGRPCHeader%22%3Atrue%2C%22xPaddingBytes%22%3A%22150-400%22%2C%22scMaxEachPostBytes%22%3A500000%2C%22scMinPostsIntervalMs%22%3A%225-15%22%2C%22scMaxBufferedPosts%22%3A20%2C%22scStreamUpServerSecs%22%3A%2290-180%22%2C%22xmux%22%3A%7B%22maxConcurrency%22%3A%222-4%22%2C%22cMaxReuseTimes%22%3A%22800-1500%22%2C%22hMaxReusableSecs%22%3A%22900-1200%22%7D%7D&sni=$DOMAIN&fp=$fpBro#${FLAG_ENC}Vless-WARP"
     CONFIGS_ARRAY+=( "VLESS XHTTP TLS stream-up WARP (весь трафик через WARP)|$linkTLS2WARP" )
-    WARP_INFO="${YEL}VLESS XHTTP TLS stream-up WARP (весь трафик через WARP) ${NC}
-$linkTLS2WARP
-
-"
 fi
-TOR_INFO=""
 if [ "$INSTALL_TOR" = true ]; then
     linkTOR="vless://${xray_uuid_tor}@$DOMAIN:443?security=tls&type=tcp&headerType=&path=&host=&flow=xtls-rprx-vision&sni=$DOMAIN&fp=$fpBro&spx=%2F#${FLAG_ENC}Vless-TOR"
     CONFIGS_ARRAY+=( "VLESS RAW TLS VISION TOR (весь трафик через Tor)|$linkTOR" )
-    TOR_INFO="${YEL}VLESS RAW TLS VISION TOR (весь трафик через Tor) ${NC}
-$linkTOR
-
-"
 fi
 ALL_LINKS_TEXT=""
 
@@ -1249,7 +1263,7 @@ $linkTLS2
 ${YEL}VLESS RAW TLS VISION (Порт 443 TCP) ${NC}
 $linkTLS1
 
-${WARP_INFO}${TOR_INFO}${YEL}HYSTERIA2 (Порт 443 UDP) ${NC}
+${YEL}HYSTERIA2 (Порт 443 UDP) ${NC}
 $hy2
 
 ${YEL}Ваша ссылка подписки (все конфиги, кроме Telegram) ${NC}
@@ -1259,6 +1273,7 @@ ${YEL}Ссылка на сохраненные конфиги ${NC}
 ${GRN}$configListLink ${NC}
 
 ${GRN}✅ ${YEL}Ссылки сохранены в файл: ${GRN}$LINKS_FILE${NC}
+${YEL}Посмотреть ссылки: ${GRN}cat $LINKS_FILE${NC}
 
 Маршрутизация (блок рекламы, блок RU, WARP и т.д.) настроена на стороне сервера.
 
